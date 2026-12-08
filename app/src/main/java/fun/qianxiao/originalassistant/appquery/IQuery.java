@@ -14,6 +14,7 @@ public interface IQuery {
     interface OnAppQueryListener {
         int QUERY_CODE_SUCCESS = 0;
         int QUERY_CODE_FAILED = -1;
+        // On HTTP failures, code is the positive HTTP status rather than QUERY_CODE_FAILED.
 
         /**
          * onResult

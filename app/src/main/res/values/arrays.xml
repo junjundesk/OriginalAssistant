@@ -44,10 +44,18 @@
 
     <string-array name="app_query_channel">
         <item>不自动获取</item>
-        <item>自动-Google Play</item>
+        <item>自动（依次尝试各渠道）</item>
+        <item>每次手动选择</item>
+        <item>Google Play</item>
+        <item>APKPure</item>
+        <item>APKCombo</item>
     </string-array>
     <string-array name="app_query_channel_value">
         <item>-3</item>
         <item>-1</item>
+        <item>-2</item>
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
     </string-array>
 </resources>

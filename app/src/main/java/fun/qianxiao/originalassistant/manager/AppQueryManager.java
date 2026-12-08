@@ -1,74 +1,41 @@
 package fun.qianxiao.originalassistant.manager;
 
-import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
-import androidx.annotation.WorkerThread;
-
-import com.blankj.utilcode.util.ThreadUtils;
-
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.Condition;
-import java.util.concurrent.locks.Lock;
-import java.util.concurrent.locks.ReentrantLock;
 
 import fun.qianxiao.originalassistant.R;
-import fun.qianxiao.originalassistant.appquery.AbstractAppQuerier;
 import fun.qianxiao.originalassistant.appquery.GooglePlayAppQuerier;
 import fun.qianxiao.originalassistant.appquery.IQuery;
-import fun.qianxiao.originalassistant.bean.AppQueryResult;
+import fun.qianxiao.originalassistant.appquery.StoreAppQuerier;
+import fun.qianxiao.originalassistant.appquery.StorePage;
 
-/**
- * AppQueryManager
- *
- * @Author QianXiao
- * @Date 2023/4/16
- */
 public class AppQueryManager {
-    private volatile static AppQueryManager instance;
-    private final Lock lock = new ReentrantLock();
-    private final Condition condition = lock.newCondition();
+    private static final AppQueryManager INSTANCE = new AppQueryManager();
 
     private AppQueryManager() {
     }
 
     public static AppQueryManager getInstance() {
-        if (instance == null) {
-            synchronized (AppQueryManager.class) {
-                if (instance == null) {
-                    instance = new AppQueryManager();
-                }
-            }
-        }
-        return instance;
+        return INSTANCE;
     }
 
-    public static @NonNull
-    <T extends AbstractAppQuerier<?, ?>> IQuery createQuerier(Class<T> clazz) {
-        try {
-            return clazz.newInstance();
-        } catch (IllegalAccessException | InstantiationException e) {
-            throw new UnsupportedOperationException(e);
-        }
-    }
-
+    // Keep ordinals stable: the preference stores the selected channel's index.
     public enum AppQueryChannel {
-        /**
-         * Google Play
-         */
-        GOOGLE_PLAY(GooglePlayAppQuerier.class, "Google Play", R.drawable.logo_google_play);
+        GOOGLE_PLAY("Google Play", R.drawable.logo_google_play, null),
+        APKPURE("APKPure", R.drawable.ic_svg_game, StorePage.APKPURE),
+        APKCOMBO("APKCombo", R.drawable.ic_svg_game, StorePage.APKCOMBO);
 
-        private final Class<? extends AbstractAppQuerier<?, ?>> channel;
         private final String commonName;
         private final int iconRes;
+        private final StorePage page;
 
-        AppQueryChannel(Class<? extends AbstractAppQuerier<?, ?>> aClass, String commonName, int iconRes) {
-            this.channel = aClass;
+        AppQueryChannel(String commonName, int iconRes, StorePage page) {
             this.commonName = commonName;
             this.iconRes = iconRes;
+            this.page = page;
         }
 
-        public Class<? extends AbstractAppQuerier<?, ?>> getChannel() {
-            return channel;
+        public IQuery createQuerier() {
+            return page == null ? new GooglePlayAppQuerier() : new StoreAppQuerier(this, page);
         }
 
         public String getCommonName() {
@@ -86,49 +53,21 @@ public class AppQueryManager {
         }
     }
 
-    /**
-     * Query the APP and use each query in sequence until one is successful.
-     * Note that should call in WorkerThread
-     *
-     * @param appName            appName
-     * @param packageName        packageName
-     * @param onAppQueryListener onAppQueryListener
-     */
-    @WorkerThread
-    public synchronized void query(String appName, String packageName, AbstractAppQuerier.OnAppQueryListener onAppQueryListener) {
-        final boolean[] success = {false};
-        for (AppQueryChannel appQueryChannel : AppQueryChannel.values()) {
-            AppQueryManager.createQuerier(appQueryChannel.getChannel()).query(appName, packageName, new IQuery.OnAppQueryListener() {
-                @Override
-                @MainThread
-                public void onResult(int code, String message, AppQueryResult appQueryResult) {
-                    lock.lock();
-                    try {
-                        condition.signal();
-                    } finally {
-                        lock.unlock();
-                    }
-                    if (code == IQuery.OnAppQueryListener.QUERY_CODE_SUCCESS) {
-                        success[0] = true;
-                        onAppQueryListener.onResult(code, message, appQueryResult);
-                    }
-                }
-            });
-            lock.lock();
-            try {
-                condition.await(5500, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                e.printStackTrace();
-            } finally {
-                lock.unlock();
+    public void query(String appName, String packageName, IQuery.OnAppQueryListener listener) {
+        queryNext(AppQueryChannel.values(), 0, appName, packageName, listener);
+    }
+
+    // Each querier already runs on the IO scheduler and delivers one result on the main thread.
+    private void queryNext(AppQueryChannel[] channels, int index, String appName, String packageName,
+                           IQuery.OnAppQueryListener listener) {
+        channels[index].createQuerier().query(appName, packageName, (code, message, result) -> {
+            if (code == IQuery.OnAppQueryListener.QUERY_CODE_SUCCESS) {
+                listener.onResult(code, message, result);
+            } else if (index + 1 < channels.length) {
+                queryNext(channels, index + 1, appName, packageName, listener);
+            } else {
+                listener.onResult(code, "所有应用信息渠道均获取失败：" + message, null);
             }
-            if (success[0]) {
-                break;
-            }
-        }
-        if (!success[0]) {
-            ThreadUtils.runOnUiThread(() -> onAppQueryListener.onResult(IQuery.OnAppQueryListener.QUERY_CODE_FAILED,
-                    "all api failed", null));
-        }
+        });
     }
 }

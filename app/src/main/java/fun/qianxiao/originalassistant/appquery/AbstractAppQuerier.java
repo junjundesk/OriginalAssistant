@@ -126,7 +126,9 @@ public abstract class AbstractAppQuerier<T extends AppQueryaApi, R> implements I
                                 LogUtils.e(e.toString());
                                 onAppQueryListener.onResult(OnAppQueryListener.QUERY_CODE_SUCCESS, e.getMessage(), analysisResult.getAppQueryResult());
                             } else {
-                                onAppQueryListener.onResult(OnAppQueryListener.QUERY_CODE_FAILED, e.getMessage(), null);
+                                int code = e instanceof retrofit2.HttpException
+                                        ? ((retrofit2.HttpException) e).code() : OnAppQueryListener.QUERY_CODE_FAILED;
+                                onAppQueryListener.onResult(code, getApiName() + ": " + e.getMessage(), null);
                             }
                         });
                     }

@@ -69,7 +69,6 @@ import fun.qianxiao.originalassistant.databinding.FragmentOriginalBinding;
 import fun.qianxiao.originalassistant.fragment.original.adapter.AppPicturesAdapter;
 import fun.qianxiao.originalassistant.manager.AppQueryManager;
 import fun.qianxiao.originalassistant.manager.HLXApiManager;
-import fun.qianxiao.originalassistant.manager.PermissionManager;
 import fun.qianxiao.originalassistant.manager.TranslateManager;
 import fun.qianxiao.originalassistant.other.DragItemHelper;
 import fun.qianxiao.originalassistant.other.TextChanngedWatcher;
@@ -412,19 +411,34 @@ public class OriginalFragment extends BaseFragment<FragmentOriginalBinding, Main
         });
     }
 
+    private String getTextSegments(CharSequence text) {
+        if (TextUtils.isEmpty(text)) {
+            return "";
+        }
+        String normalizedText = text.toString()
+                .replace("\r\n", "\n")
+                .replace('\r', '\n');
+        String[] lines = normalizedText.split("\n", -1);
+        StringBuilder stringBuilder = new StringBuilder();
+        for (String line : lines) {
+            stringBuilder.append("<text>").append(line).append("</text>");
+        }
+        return stringBuilder.toString();
+    }
+
     private String getNoRichDetailText(PostInfo postInfo, boolean isGameBoard) {
-        StringBuilder detail = new StringBuilder("<text>" + getFormatDetail(postInfo, isGameBoard) + "</text>");
+        StringBuilder detail = new StringBuilder(getTextSegments(getFormatDetail(postInfo, isGameBoard)));
         String postPrefix = SettingPreferences.getString(R.string.p_key_post_prefix);
         if (!TextUtils.isEmpty(postPrefix)) {
-            detail.insert(0, "<text>" + postPrefix + "\n" + "</text>");
+            detail.insert(0, getTextSegments(postPrefix + "\n"));
         }
         if (SettingPreferences.getBoolean(R.string.p_key_switch_compact_introduction) &&
                 !TextUtils.isEmpty(postInfo.getAppCompactIntroduction())) {
-            detail.insert(0, "<text>" + postInfo.getAppCompactIntroduction() + "\n" + "</text>");
+            detail.insert(0, getTextSegments(postInfo.getAppCompactIntroduction() + "\n"));
         }
         String postSuffix = SettingPreferences.getString(R.string.p_key_post_suffix);
         if (!TextUtils.isEmpty(postSuffix)) {
-            detail.append("<text>\n</text>").append("<text>").append(postSuffix).append("</text>");
+            detail.append(getTextSegments("\n" + postSuffix));
         }
         return detail.toString();
     }
@@ -439,18 +453,18 @@ public class OriginalFragment extends BaseFragment<FragmentOriginalBinding, Main
     }
 
     private String getRichDetailText(PostInfo postInfo, Map<File, UploadPictureResult> picUploadResultMap, boolean isGameBoard) {
-        StringBuilder detail = new StringBuilder("<text>" + getFormatDetail(postInfo, isGameBoard) + "</text>");
+        StringBuilder detail = new StringBuilder(getTextSegments(getFormatDetail(postInfo, isGameBoard)));
         String postPrefix = SettingPreferences.getString(R.string.p_key_post_prefix);
         if (!TextUtils.isEmpty(postPrefix)) {
             if (postPrefix.startsWith("<image>")) {
                 detail.insert(0, postPrefix);
             } else {
-                detail.insert(0, "<text>" + postPrefix + "</text>");
+                detail.insert(0, getTextSegments(postPrefix));
             }
         }
         if (SettingPreferences.getBoolean(R.string.p_key_switch_compact_introduction) &&
                 !TextUtils.isEmpty(postInfo.getAppCompactIntroduction())) {
-            detail.insert(0, "<text>" + postInfo.getAppCompactIntroduction() + "</text>");
+            detail.insert(0, getTextSegments(postInfo.getAppCompactIntroduction()));
         }
         detail.append("<text></text>");
         for (File file : picUploadResultMap.keySet()) {
@@ -699,18 +713,7 @@ public class OriginalFragment extends BaseFragment<FragmentOriginalBinding, Main
 
     private void autoAppQuery(String appName, String packageName, IQuery.OnAppQueryListener onAppQueryListener) {
         isAppQuerying.set(true);
-        ThreadUtils.executeBySingle(new ThreadUtils.SimpleTask<Object>() {
-            @Override
-            public Object doInBackground() throws Throwable {
-                AppQueryManager.getInstance().query(appName, packageName, onAppQueryListener);
-                return null;
-            }
-
-            @Override
-            public void onSuccess(Object result) {
-
-            }
-        });
+        AppQueryManager.getInstance().query(appName, packageName, onAppQueryListener);
     }
 
     private IQuery.OnAppQueryListener getOnAppQueryListener() {
@@ -766,10 +769,33 @@ public class OriginalFragment extends BaseFragment<FragmentOriginalBinding, Main
         } else if (appQueryChannel == APP_QUERY_AUTO_ALL) {
             autoAppQuery(appName, packageName, onAppQueryListener);
         } else {
-            isAppQuerying.set(true);
-            AppQueryManager.createQuerier(AppQueryManager.AppQueryChannel.values()[normalizeAppQueryChannel(appQueryChannel)].getChannel())
-                    .query(appName, packageName, onAppQueryListener);
+            querySelectedChannel(AppQueryManager.AppQueryChannel.values()[normalizeAppQueryChannel(appQueryChannel)],
+                    appName, packageName);
         }
+    }
+
+    private void querySelectedChannel(AppQueryManager.AppQueryChannel channel, String appName, String packageName) {
+        isAppQuerying.set(true);
+        channel.createQuerier().query(appName, packageName, (code, message, result) -> {
+            isAppQuerying.set(false);
+            if (!isAdded() || getView() == null || !packageName.contentEquals(binding.etGamePackageName.getText())) return;
+            if (channel == AppQueryManager.AppQueryChannel.GOOGLE_PLAY || (code != 403 && code != 404 && code != 410)) {
+                getOnAppQueryListener().onResult(code, message, result);
+                return;
+            }
+            String reason = code == 403 ? "拒绝了此次访问" : "未提供这个包名的详情页";
+            androidx.appcompat.app.AlertDialog.Builder prompt = new androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                    .setTitle(channel.getCommonName() + " 获取失败")
+                    .setMessage(channel.getCommonName() + reason + "（HTTP " + code + "）。\n可以从其他渠道获取同一包名的介绍和截图。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("Google Play", (dialog, which) ->
+                            querySelectedChannel(AppQueryManager.AppQueryChannel.GOOGLE_PLAY, appName, packageName));
+            if (channel == AppQueryManager.AppQueryChannel.APKCOMBO) {
+                prompt.setNeutralButton("APKPure", (dialog, which) ->
+                        querySelectedChannel(AppQueryManager.AppQueryChannel.APKPURE, appName, packageName));
+            }
+            prompt.show();
+        });
     }
 
     private int normalizeAppQueryChannel(int appQueryChannel) {
@@ -903,8 +929,7 @@ public class OriginalFragment extends BaseFragment<FragmentOriginalBinding, Main
                 .asCenterList("获取应用信息", strings, icons, new OnSelectListener() {
                     @Override
                     public void onSelect(int position, String text) {
-                        AppQueryManager.createQuerier(appQueryChannels[position].getChannel())
-                                .query(appName, packageName, getOnAppQueryListener());
+                        querySelectedChannel(appQueryChannels[position], appName, packageName);
                     }
                 })
                 .show();
@@ -973,10 +998,6 @@ public class OriginalFragment extends BaseFragment<FragmentOriginalBinding, Main
 
     @Override
     public void onAddClick(View view) {
-        if (!PermissionManager.getInstance().hasRequestReadWritePermission()) {
-            PermissionManager.getInstance().requestReadWritePermission();
-            return;
-        }
         setAppPicturesOptionMode(false, false);
         pickMultipleMediaResultLauncher.launch("image/*");
     }

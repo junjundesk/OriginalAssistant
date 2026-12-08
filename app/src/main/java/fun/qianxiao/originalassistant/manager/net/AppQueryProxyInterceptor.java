@@ -4,6 +4,7 @@ import android.text.TextUtils;
 
 import java.io.IOException;
 
+import fun.qianxiao.originalassistant.BuildConfig;
 import fun.qianxiao.originalassistant.R;
 import fun.qianxiao.originalassistant.utils.SettingPreferences;
 import okhttp3.HttpUrl;
@@ -29,6 +30,12 @@ public class AppQueryProxyInterceptor implements Interceptor {
         }
 
         Request.Builder requestBuilder = request.newBuilder().removeHeader(HEADER_APP_QUERY);
+        // APKPure's public mobile detail page responds differently to the generic OkHttp UA.
+        // Replace (don't append to) the common UA, before any optional proxy rewrite.
+        if ("apkpure.com".equals(request.url().host())) {
+            requestBuilder.header("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) Mobile Safari/537.36 OriginalAssistant/" + BuildConfig.VERSION_NAME);
+        }
         String proxyUrl = SettingPreferences.getString(R.string.p_key_app_query_proxy_url, DEFAULT_PROXY_URL);
         if (TextUtils.isEmpty(proxyUrl)) {
             return chain.proceed(requestBuilder.build());
